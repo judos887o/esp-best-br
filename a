@@ -1,0 +1,179 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+local Config = {
+Threshold = 20000000,
+ThemeColor = Color3.fromRGB(138, 43, 226),
+TextColor = Color3.fromRGB(255, 255, 255),
+IgnoreList = {
+["Claim"] = true, ["Decorations"] = true, ["InvisibleWalls"] = true,
+["Laser"] = true, ["Purchases"] = true, ["Unlock"] = true,
+["Skin"] = true, ["Cash"] = true, ["CashPad"] = true,
+["PlotSign"] = true, ["FriendPanel"] = true, ["Multiplier"] = true,
+["Spawn"] = true, ["Main"] = true, ["Base"] = true, ["Model"] = true,
+["Part"] = true, ["MeshPart"] = true
+}
+}
+
+local Database = {}
+local ActiveESPs = {}
+local IsEnabled = true
+
+local function Format(n)
+if n >= 1e12 then return string.format("%.1ft", n/1e12) end
+if n >= 1e9 then return string.format("%.1fb", n/1e9) end
+if n >= 1e6 then return string.format("%.1fm", n/1e6) end
+if n >= 1e3 then return string.format("%.1fk", n/1e3) end
+return tostring(n)
+end
+
+local function LoadDatabase()
+local datas = ReplicatedStorage:FindFirstChild("Datas")
+if not datas then return end
+local animals = datas:FindFirstChild("Animals")
+if animals and animals:IsA("ModuleScript") then
+local success, data = pcall(require, animals)
+if success and type(data) == "table" then
+for key, info in pairs(data) do
+if type(info) == "table" and info.Generation then
+local val = info.Generation
+Database[key] = {
+Text = "$" .. Format(val) .. "/s",
+Value = val
+}
+if info.DisplayName and info.DisplayName ~= key then
+Database[info.DisplayName] = Database[key]
+end
+end
+end
+end
+end
+end
+
+local function RemoveESP(model)
+if ActiveESPs[model] then
+if ActiveESPs[model].Highlight then ActiveESPs[model].Highlight:Destroy() end
+if ActiveESPs[model].Billboard then ActiveESPs[model].Billboard:Destroy() end
+ActiveESPs[model] = nil
+end
+end
+
+local function CreateESP(model, data)
+if ActiveESPs[model] then return end
+
+
+local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+if not root then return end
+
+local highlight = Instance.new("Highlight")
+highlight.Name = "SchmecktHighlight"
+highlight.Adornee = model
+highlight.FillTransparency = 1
+highlight.OutlineTransparency = 0
+highlight.OutlineColor = Config.ThemeColor
+highlight.Parent = CoreGui
+
+local billboard = Instance.new("BillboardGui")
+billboard.Name = "SchmecktESP"
+billboard.Adornee = root
+billboard.Size = UDim2.new(0, 200, 0, 50)
+billboard.StudsOffset = Vector3.new(0, 4, 0)
+billboard.AlwaysOnTop = true
+billboard.Parent = CoreGui
+
+local nameLabel = Instance.new("TextLabel")
+nameLabel.Size = UDim2.new(1, 0, 0.5, 0)
+nameLabel.BackgroundTransparency = 1
+nameLabel.Text = model.Name
+nameLabel.Font = Enum.Font.GothamBold
+nameLabel.TextColor3 = Config.ThemeColor
+nameLabel.TextStrokeTransparency = 0
+nameLabel.TextScaled = true
+nameLabel.Parent = billboard
+
+local valueLabel = Instance.new("TextLabel")
+valueLabel.Size = UDim2.new(1, 0, 0.5, 0)
+valueLabel.Position = UDim2.new(0, 0, 0.5, 0)
+valueLabel.BackgroundTransparency = 1
+valueLabel.Text = data.Text
+valueLabel.Font = Enum.Font.GothamBold
+valueLabel.TextColor3 = Config.TextColor
+valueLabel.TextStrokeTransparency = 0
+valueLabel.TextScaled = true
+valueLabel.Parent = billboard
+
+ActiveESPs[model] = {Highlight = highlight, Billboard = billboard}
+
+model.AncestryChanged:Connect(function(_, parent)
+	if not parent then
+		RemoveESP(model)
+	end
+end)
+end
+
+local function Update()
+if not IsEnabled then
+for model, _ in pairs(ActiveESPs) do
+RemoveESP(model)
+end
+return
+end
+
+
+local plots = Workspace:FindFirstChild("Plots")
+if not plots then return end
+
+for _, plot in pairs(plots:GetChildren()) do
+	local podiums = plot:FindFirstChild("AnimalPodiums")
+	if podiums then
+		for _, tierFolder in pairs(podiums:GetChildren()) do
+			for _, unit in pairs(tierFolder:GetChildren()) do
+				if unit:IsA("Model") and not Config.IgnoreList[unit.Name] then
+					local data = Database[unit.Name]
+					if data and data.Value >= Config.Threshold then
+						CreateESP(unit, data)
+					end
+				end
+			end
+		end
+	end
+	
+	for _, item in pairs(plot:GetChildren()) do
+		if item:IsA("Model") and not Config.IgnoreList[item.Name] then
+			local data = Database[item.Name]
+			if data and data.Value >= Config.Threshold then
+				CreateESP(item, data)
+			end
+		end
+	end
+end
+end
+
+LoadDatabase()
+
+task.spawn(function()
+while true do
+if IsEnabled then
+Update()
+end
+task.wait(1)
+end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+if not gp and input.KeyCode == Enum.KeyCode.F6 then
+IsEnabled = not IsEnabled
+if not IsEnabled then
+for model, _ in pairs(ActiveESPs) do
+RemoveESP(model)
+end
+end
+end
+end)
